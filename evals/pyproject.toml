@@ -1,0 +1,13 @@
+[project]
+name = "apg-evals"
+version = "0.0.0"
+description = "Evaluation harness for Agent Payment Guard decisions"
+requires-python = ">=3.12"
+dependencies = ["apg-schemas"]
+
+[tool.uv.sources]
+apg-schemas = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
