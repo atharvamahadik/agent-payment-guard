@@ -1,0 +1,84 @@
+# LEARN: This is the ROOT of the uv "workspace": one place that ties all Python
+# LEARN: packages together and gives them ONE shared lockfile (uv.lock), so every
+# LEARN: package uses the exact same library versions. Tool settings live here too.
+
+[project]
+name = "agent-payment-guard"
+version = "0.0.0"
+description = "Workspace root for Agent Payment Guard"
+requires-python = ">=3.12"
+
+# LEARN: Tools for developers only (testing, checking). Never shipped in Docker.
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.0",
+    "mypy>=1.18",
+    "pre-commit>=4.3",
+    "pytest>=8.4",
+    "ruff>=0.14",
+]
+
+# LEARN: package = false: the root itself isn't a library, it just holds the others.
+[tool.uv]
+package = false
+
+# LEARN: Every folder listed here is a workspace member with its own pyproject.toml.
+[tool.uv.workspace]
+members = [
+    "packages/schemas",
+    "services/merchants",
+    "services/agent",
+    "services/guard",
+    "ml",
+    "evals",
+]
+
+# LEARN: ruff = a very fast linter (finds bugs and bad style) and formatter.
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["web"]
+
+# LEARN: Each letter is a rule family: E/W style, F real bugs, I import order,
+# LEARN: N naming, UP modern syntax, B likely bugs, SIM simpler code, S security,
+# LEARN: ASYNC async mistakes, DTZ dates without timezone, RUF ruff's own rules.
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "N", "UP", "B", "SIM", "S", "ASYNC", "DTZ", "RUF"]
+
+# LEARN: S101 warns about `assert`. Tests are made of asserts, so allow it there.
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["apg_schemas", "apg_merchants", "apg_agent", "apg_guard", "apg_ml", "apg_evals"]
+
+# LEARN: mypy checks type hints without running the code. strict = true is the
+# LEARN: toughest mode: every function must say what it takes and returns.
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+warn_unreachable = true
+explicit_package_bases = true
+mypy_path = [
+    "packages/schemas/src",
+    "services/merchants/src",
+    "services/agent/src",
+    "services/guard/src",
+    "ml/src",
+    "evals/src",
+]
+files = ["packages", "services", "ml", "evals"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+# LEARN: importlib mode lets test files in different folders not clash.
+# LEARN: filterwarnings = error turns every warning into a failing test, so old
+# LEARN: or deprecated code gets noticed right away instead of piling up.
+[tool.pytest.ini_options]
+addopts = ["-ra", "--strict-markers", "--import-mode=importlib"]
+filterwarnings = ["error"]
+testpaths = ["packages", "services", "ml", "evals"]
