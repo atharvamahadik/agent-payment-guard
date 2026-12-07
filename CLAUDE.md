@@ -51,6 +51,8 @@ Host ports: merchants 8001, agent 8002, guard 8003, Postgres 5432.
   using comments that start with `LEARN:`. They will all be removed in a final cleanup
   (`git grep -n "LEARN:"` finds them). Comments without the prefix are permanent.
 - **Commit after every small finished step**, on a feature branch, with checks green.
+- **No AI attribution.** Never add `Co-Authored-By` trailers to commits or "Generated with"
+  footers to PR descriptions.
 
 ## Payments rules
 
