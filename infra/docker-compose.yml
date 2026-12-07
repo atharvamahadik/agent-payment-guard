@@ -1,0 +1,90 @@
+# LEARN: docker-compose starts several containers together and connects them on a
+# LEARN: private network. Inside it, services reach each other by name: the guard
+# LEARN: talks to the database at host "postgres", not "localhost".
+# LEARN: ${NAME} values come from the .env file (make up passes --env-file .env).
+
+name: agent-payment-guard
+
+# LEARN: "x-" blocks are reusable snippets. `<<: *python-service` below pastes
+# LEARN: these settings into each Python service so we don't repeat them 3 times.
+x-python-service: &python-service
+  # LEARN: If a container crashes, Docker starts it again automatically.
+  restart: unless-stopped
+  healthcheck:
+    test:
+      - CMD
+      - python
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)
+    interval: 10s
+    timeout: 3s
+    start_period: 10s
+    retries: 5
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      # LEARN: `:?message` = refuse to start if the value is missing from .env,
+      # LEARN: instead of silently using an empty password.
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    # LEARN: "127.0.0.1:5432:5432" = your laptop's port 5432 -> container's 5432.
+    # LEARN: 127.0.0.1 means only your own computer can connect, not your Wi-Fi.
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    # LEARN: A volume keeps database data safe when the container is restarted.
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # LEARN: pg_isready is Postgres's own "are you ready?" check.
+      # LEARN: $$ means a literal $, so the container (not compose) reads the variable.
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 10
+
+  merchants:
+    <<: *python-service
+    build:
+      # LEARN: context ".." = build from the repo root (this file lives in infra/).
+      context: ..
+      dockerfile: services/merchants/Dockerfile
+    environment:
+      MERCHANTS_ENVIRONMENT: ${APG_ENVIRONMENT:-local}
+      MERCHANTS_LOG_LEVEL: ${APG_LOG_LEVEL:-INFO}
+    ports:
+      - "127.0.0.1:${MERCHANTS_PORT:-8001}:8000"
+
+  agent:
+    <<: *python-service
+    build:
+      context: ..
+      dockerfile: services/agent/Dockerfile
+    environment:
+      AGENT_ENVIRONMENT: ${APG_ENVIRONMENT:-local}
+      AGENT_LOG_LEVEL: ${APG_LOG_LEVEL:-INFO}
+    ports:
+      - "127.0.0.1:${AGENT_PORT:-8002}:8000"
+
+  guard:
+    <<: *python-service
+    build:
+      context: ..
+      dockerfile: services/guard/Dockerfile
+    environment:
+      GUARD_ENVIRONMENT: ${APG_ENVIRONMENT:-local}
+      GUARD_LOG_LEVEL: ${APG_LOG_LEVEL:-INFO}
+      GUARD_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    ports:
+      - "127.0.0.1:${GUARD_PORT:-8003}:8000"
+    # LEARN: Don't start the guard until Postgres says it is healthy.
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
