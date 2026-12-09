@@ -82,4 +82,5 @@ warn_required_dynamic_aliases = true
 [tool.pytest.ini_options]
 addopts = ["-ra", "--strict-markers", "--import-mode=importlib"]
 filterwarnings = ["error"]
+markers = ["integration: needs Docker (starts a real Postgres with testcontainers)"]
 testpaths = ["packages", "services", "ml", "evals"]
