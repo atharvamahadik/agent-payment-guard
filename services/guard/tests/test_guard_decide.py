@@ -188,3 +188,17 @@ def test_fails_closed_even_when_id_generator_is_broken(
 def test_guard_refuses_to_start_without_rules(clock: Clock, ids: IdGenerator) -> None:
     with pytest.raises(ValueError, match="at least one rule"):
         Guard(rules=[], versions=VERSIONS, clock=clock, ids=ids)
+
+
+def test_fail_closed_can_be_called_directly_for_timeouts(
+    make_request: MakeRequest,
+    merchant_history: MerchantHistory,
+    build_guard: Callable[[Sequence[Rule]], Guard],
+) -> None:
+    request = make_request()
+
+    decision = build_guard(standard_rules(merchant_history)).fail_closed(request, TimeoutError())
+
+    assert decision.outcome is DecisionOutcome.BLOCK
+    assert decision.request_id == request.request_id
+    assert decision.reasons == ("fail_closed: TimeoutError during evaluation",)

@@ -43,7 +43,7 @@ class Guard:
         try:
             return self._evaluate(request)
         except Exception as error:
-            return self._fail_closed(request, error)
+            return self.fail_closed(request, error)
 
     def _evaluate(self, request: PurchaseRequest) -> GuardDecision:
         # LEARN: `:=` (the "walrus") stores the result and tests it in one step:
@@ -57,7 +57,9 @@ class Guard:
             reasons = tuple(f"{hit.rule}: {hit.reason}" for hit in hits)
         return self._build(request, outcome, reasons, self._clock.now(), self._ids.new_id())
 
-    def _fail_closed(self, request: PurchaseRequest, error: Exception) -> GuardDecision:
+    # LEARN: Public (no underscore) so the API layer can use it too: when deciding
+    # LEARN: takes too long, the API calls guard.fail_closed(request, TimeoutError()).
+    def fail_closed(self, request: PurchaseRequest, error: Exception) -> GuardDecision:
         # LEARN: Keep only the error TYPE, never its message: messages can hold
         # LEARN: private data, and decisions are stored and shown to people.
         reason = f"fail_closed: {type(error).__name__} during evaluation"
