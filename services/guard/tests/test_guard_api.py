@@ -146,3 +146,43 @@ def test_wrong_currency_is_blocked_with_clear_reasons(
         "hard_limit: cannot compare EUR total with USD limit",
         "escalation_limit: cannot compare EUR total with USD limit",
     ]
+
+
+# LEARN: A response "header" is extra information next to the JSON body. Clients
+# LEARN: read it with response.headers["Idempotent-Replayed"].
+def test_retry_returns_the_same_decision_marked_as_replayed(
+    client: TestClient, make_request: MakeRequest
+) -> None:
+    request = body(make_request())
+
+    first = client.post(URL, json=request)
+    second = client.post(URL, json=request)
+
+    assert first.headers["Idempotent-Replayed"] == "false"
+    assert second.status_code == 200
+    assert second.headers["Idempotent-Replayed"] == "true"
+    assert second.json() == first.json()
+
+
+# LEARN: 409 = "Conflict". Following ADR-004, any status other than 200 means the
+# LEARN: agent must not pay. The agent has a bug: it reused a key for a new purchase.
+def test_same_key_for_a_different_purchase_is_409(
+    client: TestClient, make_request: MakeRequest
+) -> None:
+    client.post(URL, json=body(make_request(total_minor=2_000)))
+
+    response = client.post(URL, json=body(make_request(total_minor=3_000)))
+
+    assert response.status_code == 409
+    assert "idempotency key" in response.json()["detail"]
+
+
+def test_timeout_answer_is_not_marked_as_replayed(make_request: MakeRequest) -> None:
+    app = create_app(
+        Settings(environment="test", decision_timeout_seconds=0.05), merchant_history=SlowHistory()
+    )
+
+    response = TestClient(app).post(URL, json=body(make_request()))
+
+    assert response.json()["outcome"] == "block"
+    assert response.headers["Idempotent-Replayed"] == "false"
