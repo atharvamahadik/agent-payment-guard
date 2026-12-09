@@ -7,7 +7,9 @@ from sqlalchemy import Engine, exists, insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from apg_guard.adapters.postgres.tables import guard_decisions, merchant_purchases
-from apg_schemas import GuardDecision, PurchaseRequest
+from apg_guard.domain.guard import is_fail_closed
+from apg_guard.domain.ports import StoredDecision
+from apg_schemas import DecisionVersions, GuardDecision, PurchaseRequest
 
 
 class PostgresDecisionStore:
@@ -37,6 +39,37 @@ class PostgresDecisionStore:
                     request=request.model_dump(mode="json"),
                 )
             )
+
+    def find(self, agent_id: str, idempotency_key: str) -> StoredDecision | None:
+        query = (
+            select(guard_decisions)
+            .where(
+                guard_decisions.c.agent_id == agent_id,
+                guard_decisions.c.idempotency_key == idempotency_key,
+            )
+            .order_by(guard_decisions.c.decided_at)
+        )
+        with self._engine.connect() as connection:
+            rows = connection.execute(query).all()
+        for row in rows:
+            stored = StoredDecision(
+                request=PurchaseRequest.model_validate(row.request),
+                decision=GuardDecision(
+                    decision_id=row.decision_id,
+                    request_id=row.request_id,
+                    outcome=row.outcome,
+                    reasons=tuple(row.reasons),
+                    versions=DecisionVersions(
+                        rules_version=row.rules_version,
+                        model_version=row.model_version,
+                        prompt_version=row.prompt_version,
+                    ),
+                    decided_at=row.decided_at,
+                ),
+            )
+            if not is_fail_closed(stored.decision):
+                return stored
+        return None
 
 
 class PostgresMerchantHistory:

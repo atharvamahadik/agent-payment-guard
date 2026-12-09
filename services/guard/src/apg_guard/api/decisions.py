@@ -23,6 +23,7 @@ async def create_decision(purchase: PurchaseRequest, request: Request) -> GuardD
     # LEARN: Then we answer BLOCK. The thread may still finish and save its decision
     # LEARN: later; the client already got BLOCK, so no payment happens. (ADR-005)
     try:
-        return await asyncio.wait_for(asyncio.to_thread(service.decide, purchase), timeout)
+        result = await asyncio.wait_for(asyncio.to_thread(service.decide, purchase), timeout)
     except TimeoutError as error:
         return guard.fail_closed(purchase, error)
+    return result.decision

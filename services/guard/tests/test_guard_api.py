@@ -114,6 +114,9 @@ class BrokenStore:
     def save(self, request: PurchaseRequest, decision: GuardDecision) -> None:
         raise ConnectionError("database is down")
 
+    def find(self, agent_id: str, idempotency_key: str) -> None:
+        return None
+
 
 def test_blocks_when_decisions_cannot_be_saved(
     make_request: MakeRequest, merchant_history: MerchantHistory
