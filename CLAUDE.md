@@ -31,7 +31,7 @@ make down        # stop everything
 make lint        # ruff check, ruff format --check, eslint
 make format      # auto-fix Python lint/format
 make typecheck   # mypy --strict, tsc
-make test        # pytest
+make test        # pytest (needs Docker: Postgres tests use testcontainers)
 ```
 
 Host ports: merchants 8001, agent 8002, guard 8003, Postgres 5432.
