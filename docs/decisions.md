@@ -129,3 +129,43 @@ slow or down. A wrong approve costs real money; a wrong block only costs a human
 - Timeouts are not handled in the domain (it is synchronous). The HTTP layer that calls
   `Guard.decide()` must apply a timeout and return `block` when it expires.
 - Changing any rule's behavior requires a new `rules_version` label.
+
+---
+
+## ADR-004: Guard decision API contract
+
+- **Status:** Accepted
+- **Date:** 2026-12-08
+
+### Context
+The shopping agent must ask the guard before every payment. The contract must be simple for
+the agent to follow and must never let a failure look like an approval.
+
+### Decision
+- `POST /v1/decisions` takes a `PurchaseRequest` and returns a `GuardDecision`, both from
+  `apg_schemas`. The version is in the path, so breaking changes go to `/v2`.
+- Every decision, including `block` and `escalate`, returns **HTTP 200**. They are normal answers,
+  not errors. The agent acts on `outcome`.
+- An invalid request returns **422** and no decision is made. **Client rule: the agent pays only
+  on HTTP 200 with `outcome == "approve"`.** Any other status, a network error, or a client-side
+  timeout means "don't pay".
+- The API runs `Guard.decide()` in a worker thread under `GUARD_DECISION_TIMEOUT_SECONDS`
+  (default 2 s, max 30 s). On timeout it returns `block` with
+  `fail_closed: TimeoutError during evaluation`.
+- Limits, currency and `rules_version` come from `GUARD_*` env vars, checked at startup
+  (escalation limit ≤ hard limit, integer minor units only). `main.py` is the only place that
+  builds rules and adapters.
+- `model_version` and `prompt_version` are `"none"` until an ML model or LLM is used.
+- The first `MerchantHistory` adapter is in memory and starts empty, so every merchant is new and
+  escalated. Postgres replaces it in a later step.
+
+### Alternatives considered
+- **403 for block / 202 for escalate:** mixes decision outcomes with transport errors and makes
+  "is this an error?" harder for the client.
+- **Async rules with per-rule timeouts:** more precise, but more complex than one overall timeout.
+
+### Consequences
+- A timed-out worker thread may keep running until its call returns; its result is discarded.
+  Adapters must set their own I/O timeouts so threads don't pile up.
+- Decisions are not stored yet, and repeated requests are not deduplicated. Both come next
+  (Postgres persistence, then idempotency).
