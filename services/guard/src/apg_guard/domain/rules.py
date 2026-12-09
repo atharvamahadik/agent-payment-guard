@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from apg_guard.domain.ports import MerchantHistory
-from apg_schemas import CurrencyMismatchError, DecisionOutcome, Money, PurchaseRequest
+from apg_schemas import DecisionOutcome, Money, PurchaseRequest
 
 
 # LEARN: @dataclass(frozen=True) writes __init__, == and repr for us, and makes the
@@ -23,10 +23,26 @@ class Rule(Protocol):
     def evaluate(self, request: PurchaseRequest) -> RuleHit | None: ...
 
 
-def _over_limit(total: Money, limit: Money) -> bool:
+# LEARN: Shared by both limit rules. If the currencies differ, we can't tell whether
+# LEARN: the total is under the limit, so the safe answer is BLOCK, with a clear reason.
+# LEARN: (rules-v1 raised an error here. That was safe too, but the error hid the
+# LEARN: reasons of the other rules. See the bug test in test_guard_api.py.)
+def _check_limit(
+    rule: str, total: Money, limit: Money, outcome_if_over: DecisionOutcome, label: str
+) -> RuleHit | None:
     if total.currency != limit.currency:
-        raise CurrencyMismatchError(f"cannot compare {total.currency} with {limit.currency}")
-    return total.amount_minor > limit.amount_minor
+        return RuleHit(
+            rule,
+            DecisionOutcome.BLOCK,
+            f"cannot compare {total.currency} total with {limit.currency} limit",
+        )
+    if total.amount_minor > limit.amount_minor:
+        return RuleHit(
+            rule,
+            outcome_if_over,
+            f"total {total.amount_minor} is over {label} {limit.amount_minor}",
+        )
+    return None
 
 
 @dataclass(frozen=True)
@@ -45,13 +61,9 @@ class HardLimitRule:
     limit: Money
 
     def evaluate(self, request: PurchaseRequest) -> RuleHit | None:
-        if _over_limit(request.total, self.limit):
-            return RuleHit(
-                "hard_limit",
-                DecisionOutcome.BLOCK,
-                f"total {request.total.amount_minor} is over hard limit {self.limit.amount_minor}",
-            )
-        return None
+        return _check_limit(
+            "hard_limit", request.total, self.limit, DecisionOutcome.BLOCK, "hard limit"
+        )
 
 
 @dataclass(frozen=True)
@@ -59,14 +71,13 @@ class EscalationLimitRule:
     limit: Money
 
     def evaluate(self, request: PurchaseRequest) -> RuleHit | None:
-        if _over_limit(request.total, self.limit):
-            return RuleHit(
-                "escalation_limit",
-                DecisionOutcome.ESCALATE,
-                f"total {request.total.amount_minor} is over escalation limit "
-                f"{self.limit.amount_minor}",
-            )
-        return None
+        return _check_limit(
+            "escalation_limit",
+            request.total,
+            self.limit,
+            DecisionOutcome.ESCALATE,
+            "escalation limit",
+        )
 
 
 # LEARN: This rule needs data from outside (past purchases). It doesn't fetch it

@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     escalation_limit_minor: int = Field(default=10_000, gt=0)
     # LEARN: Change this label whenever rule behavior changes (see ADR-003), so old
     # LEARN: decisions can always be matched to the rules that made them.
-    rules_version: str = Field(default="rules-v1", min_length=1)
+    rules_version: str = Field(default="rules-v2", min_length=1)
     # LEARN: If deciding takes longer than this, the answer is BLOCK (fail closed).
     # LEARN: le=30: a very long timeout would leave the shopping agent hanging.
     decision_timeout_seconds: float = Field(default=2.0, gt=0, le=30)

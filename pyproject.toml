@@ -16,6 +16,7 @@ dev = [
     "pre-commit>=4.3",
     "pytest>=8.4",
     "ruff>=0.14",
+    "testcontainers[postgres]>=4.9",
 ]
 
 # LEARN: package = false: the root itself isn't a library, it just holds the others.
@@ -81,4 +82,5 @@ warn_required_dynamic_aliases = true
 [tool.pytest.ini_options]
 addopts = ["-ra", "--strict-markers", "--import-mode=importlib"]
 filterwarnings = ["error"]
+markers = ["integration: needs Docker (starts a real Postgres with testcontainers)"]
 testpaths = ["packages", "services", "ml", "evals"]

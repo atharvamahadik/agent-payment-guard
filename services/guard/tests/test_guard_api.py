@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from apg_guard.config import Settings
 from apg_guard.domain.ports import MerchantHistory
 from apg_guard.main import create_app
-from apg_schemas import PurchaseRequest
+from apg_schemas import GuardDecision, PurchaseRequest
 
 MakeRequest = Callable[..., PurchaseRequest]
 
@@ -38,7 +38,7 @@ def test_approves_small_purchase_at_known_merchant(
     assert decision["outcome"] == "approve"
     assert decision["request_id"] == str(request.request_id)
     assert decision["versions"] == {
-        "rules_version": "rules-v1",
+        "rules_version": "rules-v2",
         "model_version": "none",
         "prompt_version": "none",
     }
@@ -108,3 +108,38 @@ def test_default_wiring_escalates_because_history_is_empty(make_request: MakeReq
     response = client.post(URL, json=body(make_request()))
 
     assert response.json()["outcome"] == "escalate"
+
+
+class BrokenStore:
+    def save(self, request: PurchaseRequest, decision: GuardDecision) -> None:
+        raise ConnectionError("database is down")
+
+
+def test_blocks_when_decisions_cannot_be_saved(
+    make_request: MakeRequest, merchant_history: MerchantHistory
+) -> None:
+    app = create_app(
+        Settings(environment="test"),
+        merchant_history=merchant_history,
+        decision_store=BrokenStore(),
+    )
+
+    response = TestClient(app).post(URL, json=body(make_request(total_minor=2_000)))
+
+    assert response.json()["outcome"] == "block"
+    assert response.json()["reasons"] == ["fail_closed: ConnectionError during evaluation"]
+
+
+# LEARN: Found by a real request in Docker: the outcome was right (block), but the
+# LEARN: reason was a fail_closed error instead of the currency rule's reason.
+def test_wrong_currency_is_blocked_with_clear_reasons(
+    client: TestClient, make_request: MakeRequest
+) -> None:
+    response = client.post(URL, json=body(make_request(currency="EUR")))
+
+    assert response.json()["outcome"] == "block"
+    assert response.json()["reasons"] == [
+        "currency: currency EUR is not allowed",
+        "hard_limit: cannot compare EUR total with USD limit",
+        "escalation_limit: cannot compare EUR total with USD limit",
+    ]

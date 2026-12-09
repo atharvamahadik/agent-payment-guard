@@ -3,13 +3,17 @@
 # LEARN: fixture by naming it as a parameter, e.g. `def test_x(make_request): ...`.
 # LEARN: Tests must NOT `import conftest`: pytest loads it in a special way.
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import Engine, text
+from testcontainers.community.postgres import PostgresContainer
 
+from apg_guard.adapters.postgres.engine import make_engine
+from apg_guard.migrate import upgrade
 from apg_schemas import LineItem, Money, PurchaseRequest
 
 MakeRequest = Callable[..., PurchaseRequest]
@@ -86,3 +90,29 @@ def clock() -> FixedClock:
 @pytest.fixture
 def ids() -> FixedIds:
     return FixedIds()
+
+
+# LEARN: scope="session" = start ONE Postgres container for the whole test run, not
+# LEARN: one per test (that would take seconds each). testcontainers starts a real
+# LEARN: postgres:16 in Docker, gives us its URL, and deletes it when tests finish.
+@pytest.fixture(scope="session")
+def postgres_url() -> Iterator[str]:
+    with PostgresContainer("postgres:16-alpine", driver="psycopg") as postgres:
+        yield postgres.get_connection_url()
+
+
+@pytest.fixture(scope="session")
+def migrated_url(postgres_url: str) -> str:
+    upgrade(postgres_url)
+    return postgres_url
+
+
+# LEARN: Each test gets clean tables: TRUNCATE empties them after the test, so one
+# LEARN: test's rows can never affect another test.
+@pytest.fixture
+def engine(migrated_url: str) -> Iterator[Engine]:
+    engine = make_engine(migrated_url)
+    yield engine
+    with engine.begin() as connection:
+        connection.execute(text("TRUNCATE guard_decisions, merchant_purchases"))
+    engine.dispose()

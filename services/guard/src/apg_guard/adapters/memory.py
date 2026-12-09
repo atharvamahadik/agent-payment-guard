@@ -1,6 +1,9 @@
-# LEARN: A MerchantHistory that keeps data in memory (a Python set). It is lost when
-# LEARN: the service restarts. It is a temporary stand-in: a later step replaces it
-# LEARN: with a Postgres adapter. The domain won't change, because the port is the same.
+# LEARN: Adapters that keep data in memory (Python sets and lists). The data is lost
+# LEARN: when the service restarts. They are used in tests, and when no database is
+# LEARN: configured. The Postgres adapters fit the same ports, so the domain won't change.
+
+from apg_schemas import GuardDecision, PurchaseRequest
+
 # LEARN: It starts empty, so every merchant is "new" and gets escalated. That is the
 # LEARN: safe default: when we know nothing, we ask the human.
 
@@ -14,3 +17,11 @@ class InMemoryMerchantHistory:
 
     def record_purchase(self, user_id: str, merchant_id: str) -> None:
         self._purchases.add((user_id, merchant_id))
+
+
+class InMemoryDecisionStore:
+    def __init__(self) -> None:
+        self.saved: list[tuple[PurchaseRequest, GuardDecision]] = []
+
+    def save(self, request: PurchaseRequest, decision: GuardDecision) -> None:
+        self.saved.append((request, decision))

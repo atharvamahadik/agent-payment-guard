@@ -9,7 +9,7 @@ def test_defaults_are_safe() -> None:
 
     assert settings.currency == "USD"
     assert settings.escalation_limit_minor < settings.hard_limit_minor
-    assert settings.rules_version == "rules-v1"
+    assert settings.rules_version == "rules-v2"
 
 
 # LEARN: monkeypatch changes environment variables ONLY during this one test, then

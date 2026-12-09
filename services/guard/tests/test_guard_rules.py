@@ -10,7 +10,7 @@ from apg_guard.domain.rules import (
     NewMerchantRule,
     RuleHit,
 )
-from apg_schemas import CurrencyMismatchError, DecisionOutcome, Money, PurchaseRequest
+from apg_schemas import DecisionOutcome, Money, PurchaseRequest
 
 MakeRequest = Callable[..., PurchaseRequest]
 
@@ -57,14 +57,22 @@ def test_escalation_limit_escalates_only_above_limit(
         assert hit.outcome is DecisionOutcome.ESCALATE
 
 
-# LEARN: A limit in USD can't be compared with a total in EUR. The rule raises an
-# LEARN: error instead of guessing, and Guard.decide() turns any error into BLOCK.
-@pytest.mark.parametrize("rule", [HardLimitRule(limit=usd(1)), EscalationLimitRule(limit=usd(1))])
-def test_limit_rules_refuse_to_compare_different_currencies(
-    make_request: MakeRequest, rule: HardLimitRule | EscalationLimitRule
+# LEARN: A limit in USD can't be compared with a total in EUR. The rule can't say
+# LEARN: "under the limit", so it answers BLOCK itself, with a clear reason. (rules-v2:
+# LEARN: in rules-v1 it raised an error, which hid the other rules' reasons.)
+@pytest.mark.parametrize(
+    ("rule", "name"),
+    [
+        (HardLimitRule(limit=usd(1)), "hard_limit"),
+        (EscalationLimitRule(limit=usd(1)), "escalation_limit"),
+    ],
+)
+def test_limit_rules_block_when_currencies_differ(
+    make_request: MakeRequest, rule: HardLimitRule | EscalationLimitRule, name: str
 ) -> None:
-    with pytest.raises(CurrencyMismatchError):
-        rule.evaluate(make_request(currency="EUR"))
+    hit = rule.evaluate(make_request(currency="EUR"))
+
+    assert hit == RuleHit(name, DecisionOutcome.BLOCK, "cannot compare EUR total with USD limit")
 
 
 def test_new_merchant_rule_passes_known_merchant(

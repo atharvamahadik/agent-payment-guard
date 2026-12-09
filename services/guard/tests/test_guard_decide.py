@@ -144,7 +144,7 @@ def test_fails_closed_when_merchant_history_is_down(
     assert decision.reasons == ("fail_closed: ConnectionError during evaluation",)
 
 
-def test_fails_closed_when_limit_currency_is_misconfigured(
+def test_blocks_when_limit_currency_is_misconfigured(
     make_request: MakeRequest, build_guard: Callable[[Sequence[Rule]], Guard]
 ) -> None:
     rules: list[Rule] = [CurrencyRule(allowed=frozenset({"EUR"})), HardLimitRule(limit=usd(1))]
@@ -152,7 +152,7 @@ def test_fails_closed_when_limit_currency_is_misconfigured(
     decision = build_guard(rules).decide(make_request(currency="EUR"))
 
     assert decision.outcome is DecisionOutcome.BLOCK
-    assert decision.reasons == ("fail_closed: CurrencyMismatchError during evaluation",)
+    assert decision.reasons == ("hard_limit: cannot compare EUR total with USD limit",)
 
 
 @pytest.mark.parametrize("bad_clock", [BrokenClock(), NaiveClock()])
