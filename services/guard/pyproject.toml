@@ -4,10 +4,13 @@ version = "0.0.0"
 description = "Pre-payment guard that approves, escalates, or blocks agent purchases"
 requires-python = ">=3.12"
 dependencies = [
+    "alembic>=1.14",
     "apg-schemas",
     "fastapi>=0.120",
+    "psycopg[binary]>=3.2",
     "pydantic>=2.12",
     "pydantic-settings>=2.11",
+    "sqlalchemy>=2.0",
     "uvicorn>=0.38",
 ]
 

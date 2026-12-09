@@ -169,3 +169,47 @@ the agent to follow and must never let a failure look like an approval.
   Adapters must set their own I/O timeouts so threads don't pile up.
 - Decisions are not stored yet, and repeated requests are not deduplicated. Both come next
   (Postgres persistence, then idempotency).
+
+---
+
+## ADR-005: Store every guard decision in Postgres; block when it can't be stored
+
+- **Status:** Accepted
+- **Date:** 2026-12-09
+
+### Context
+CLAUDE.md requires every decision to be auditable with its rules, model and prompt versions.
+Until now decisions lived only in memory and were lost on restart. Merchant history ("has this
+user bought here before?") was also in memory and always empty.
+
+### Decision
+- **Fail closed on storage:** `DecisionService.decide()` runs the guard, then saves. If the save
+  raises, the answer becomes `block` (`fail_closed: <ErrorType> ...`), and the service tries once
+  to save that block too. An approval is never returned without an audit record.
+- **Tools:** SQLAlchemy 2 **Core** (tables and SQL, no ORM) with the psycopg 3 driver; Alembic
+  for schema migrations; testcontainers for adapter tests against a real throwaway Postgres 16.
+  The domain stays synchronous, so the adapters are synchronous too.
+- **Tables:**
+  - `guard_decisions`: one row per decision, **append-only** (code never updates or deletes).
+    Columns: `decision_id` (PK), `request_id`, `idempotency_key`, `user_id`, `agent_id`,
+    `merchant_id`, `total_minor` (BIGINT), `currency` (CHAR(3)), `outcome` (CHECK in
+    approve/escalate/block), `reasons` (JSONB), `rules_version`, `model_version`,
+    `prompt_version`, `decided_at` (TIMESTAMPTZ), and `request` (JSONB, full request snapshot).
+  - `merchant_purchases`: `(user_id, merchant_id)` PK plus `first_purchased_at`. It is written only
+    when a payment really succeeds (a later step), not when the guard approves.
+- **Migrations** run as a one-shot `guard-migrate` service in docker-compose before `guard` starts.
+- When `GUARD_DATABASE_URL` is not set (unit tests), the in-memory adapters are used.
+
+### Alternatives considered
+- **SQLAlchemy ORM:** more magic than we need for two append-mostly tables.
+- **Raw psycopg + hand-written SQL migrations:** fewer libraries, but no migration history tool.
+- **Async SQLAlchemy:** the domain is synchronous and runs in a worker thread already.
+- **Deriving merchant history from approved decisions:** wrong, because approved does not mean paid.
+
+### Consequences
+- `make test` needs Docker running, because adapter tests start a Postgres container.
+- If a request times out (ADR-004), the worker thread may still save its own decision later; the
+  client already received `block`, so no payment happens. The audit log may then show a decision
+  the client never saw. Idempotency (next step) will make retries return the stored decision.
+- Until the merchants service records real payments, `merchant_purchases` stays empty and every
+  merchant is escalated.

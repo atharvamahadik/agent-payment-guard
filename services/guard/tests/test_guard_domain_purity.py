@@ -27,6 +27,8 @@ FORBIDDEN_LIBRARIES = frozenset(
         "psycopg",
         "psycopg2",
         "asyncpg",
+        "alembic",
+        "testcontainers",
         "pydantic_settings",
     }
 )
