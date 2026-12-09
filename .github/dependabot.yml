@@ -1,0 +1,32 @@
+# LEARN: Dependabot checks every week for newer library versions (Python, npm,
+# LEARN: GitHub Actions, Docker base images) and opens a pull request to update them.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    groups:
+      web:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker
+    directories:
+      - /services/merchants
+      - /services/agent
+      - /services/guard
+    schedule:
+      interval: weekly

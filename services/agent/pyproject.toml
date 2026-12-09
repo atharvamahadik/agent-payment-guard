@@ -1,0 +1,19 @@
+[project]
+name = "apg-agent"
+version = "0.0.0"
+description = "AI shopping agent service for Agent Payment Guard"
+requires-python = ">=3.12"
+dependencies = [
+    "apg-schemas",
+    "fastapi>=0.120",
+    "pydantic>=2.12",
+    "pydantic-settings>=2.11",
+    "uvicorn>=0.38",
+]
+
+[tool.uv.sources]
+apg-schemas = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
