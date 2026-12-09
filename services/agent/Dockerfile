@@ -7,7 +7,7 @@
 # LEARN: "Multi-stage" build. Stage 1 ("builder") has the tools to install things.
 # LEARN: Stage 2 ("runtime") copies only the finished result. The final image is
 # LEARN: smaller and has fewer tools an attacker could misuse.
-FROM python:3.12-slim AS builder
+FROM python:3.13-slim AS builder
 
 # LEARN: Copy the `uv` program out of uv's official image instead of installing it.
 COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /usr/local/bin/uv
@@ -33,7 +33,7 @@ COPY evals ./evals
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable --package apg-agent
 
-FROM python:3.12-slim AS runtime
+FROM python:3.13-slim AS runtime
 
 # LEARN: Create a normal user called "app". Running as root inside a container is
 # LEARN: risky: if someone breaks in, they'd have full power.
