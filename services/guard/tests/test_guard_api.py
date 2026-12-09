@@ -1,0 +1,110 @@
+import time
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from apg_guard.config import Settings
+from apg_guard.domain.ports import MerchantHistory
+from apg_guard.main import create_app
+from apg_schemas import PurchaseRequest
+
+MakeRequest = Callable[..., PurchaseRequest]
+
+URL = "/v1/decisions"
+
+
+@pytest.fixture
+def client(merchant_history: MerchantHistory) -> TestClient:
+    return TestClient(create_app(Settings(environment="test"), merchant_history=merchant_history))
+
+
+# LEARN: model_dump(mode="json") turns the model into plain JSON-ready data (UUIDs and
+# LEARN: datetimes become text), exactly what the shopping agent would send.
+def body(request: PurchaseRequest) -> dict[str, Any]:
+    return request.model_dump(mode="json")
+
+
+def test_approves_small_purchase_at_known_merchant(
+    client: TestClient, make_request: MakeRequest
+) -> None:
+    request = make_request(total_minor=2_000)
+
+    response = client.post(URL, json=body(request))
+
+    assert response.status_code == 200
+    decision = response.json()
+    assert decision["outcome"] == "approve"
+    assert decision["request_id"] == str(request.request_id)
+    assert decision["versions"] == {
+        "rules_version": "rules-v1",
+        "model_version": "none",
+        "prompt_version": "none",
+    }
+
+
+# LEARN: BLOCK and ESCALATE are normal answers, not errors, so they also use HTTP 200.
+# LEARN: The agent reads `outcome` to know what to do.
+@pytest.mark.parametrize(
+    ("overrides", "outcome"),
+    [
+        ({"merchant_id": "merchant-new"}, "escalate"),
+        ({"total_minor": 20_000}, "escalate"),
+        ({"total_minor": 60_000}, "block"),
+        ({"currency": "EUR"}, "block"),
+    ],
+)
+def test_returns_outcome_from_rules(
+    client: TestClient, make_request: MakeRequest, overrides: dict[str, Any], outcome: str
+) -> None:
+    response = client.post(URL, json=body(make_request(**overrides)))
+
+    assert response.status_code == 200
+    assert response.json()["outcome"] == outcome
+
+
+# LEARN: 422 = "Unprocessable Content": the JSON is not a valid PurchaseRequest, so
+# LEARN: no decision is made at all. The agent must treat any non-200 as "don't pay".
+def test_rejects_float_money_with_422(client: TestClient, make_request: MakeRequest) -> None:
+    data = body(make_request())
+    data["total"]["amount_minor"] = 19.99
+
+    assert client.post(URL, json=data).status_code == 422
+
+
+def test_rejects_missing_idempotency_key_with_422(
+    client: TestClient, make_request: MakeRequest
+) -> None:
+    data = body(make_request())
+    del data["idempotency_key"]
+
+    assert client.post(URL, json=data).status_code == 422
+
+
+class SlowHistory:
+    def has_purchased_from(self, user_id: str, merchant_id: str) -> bool:
+        time.sleep(0.3)
+        return True
+
+
+def test_blocks_when_deciding_takes_too_long(make_request: MakeRequest) -> None:
+    app = create_app(
+        Settings(environment="test", decision_timeout_seconds=0.05), merchant_history=SlowHistory()
+    )
+
+    response = TestClient(app).post(URL, json=body(make_request()))
+
+    assert response.status_code == 200
+    assert response.json()["outcome"] == "block"
+    assert response.json()["reasons"] == ["fail_closed: TimeoutError during evaluation"]
+
+
+# LEARN: With no fakes passed in, create_app() uses the real adapters. The in-memory
+# LEARN: history starts empty, so every merchant is new: the safe answer is escalate.
+def test_default_wiring_escalates_because_history_is_empty(make_request: MakeRequest) -> None:
+    client = TestClient(create_app(Settings(environment="test")))
+
+    response = client.post(URL, json=body(make_request()))
+
+    assert response.json()["outcome"] == "escalate"
