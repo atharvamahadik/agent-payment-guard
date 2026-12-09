@@ -5,11 +5,14 @@ from datetime import datetime
 
 from sqlalchemy import Engine, exists, insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 
 from apg_guard.adapters.postgres.tables import guard_decisions, merchant_purchases
 from apg_guard.domain.guard import is_fail_closed
-from apg_guard.domain.ports import StoredDecision
+from apg_guard.domain.ports import DuplicateDecisionError, StoredDecision
 from apg_schemas import DecisionVersions, GuardDecision, PurchaseRequest
+
+IDEMPOTENCY_INDEX = "uq_guard_decisions_agent_idempotency_key"
 
 
 class PostgresDecisionStore:
@@ -19,6 +22,18 @@ class PostgresDecisionStore:
     def save(self, request: PurchaseRequest, decision: GuardDecision) -> None:
         # LEARN: engine.begin() opens a transaction: all-or-nothing. It COMMITs at the
         # LEARN: end of the `with` block, or ROLLs BACK if anything inside raises.
+        # LEARN: try/except around the WHOLE transaction: the unique-index error comes
+        # LEARN: from Postgres at INSERT (or COMMIT) time, and we translate it into the
+        # LEARN: domain's own DuplicateDecisionError. Other database errors pass through.
+        try:
+            self._insert(request, decision)
+        except IntegrityError as error:
+            constraint = getattr(getattr(error.orig, "diag", None), "constraint_name", None)
+            if constraint == IDEMPOTENCY_INDEX:
+                raise DuplicateDecisionError from error
+            raise
+
+    def _insert(self, request: PurchaseRequest, decision: GuardDecision) -> None:
         with self._engine.begin() as connection:
             connection.execute(
                 insert(guard_decisions).values(
@@ -37,39 +52,36 @@ class PostgresDecisionStore:
                     prompt_version=decision.versions.prompt_version,
                     decided_at=decision.decided_at,
                     request=request.model_dump(mode="json"),
+                    is_fail_closed=is_fail_closed(decision),
                 )
             )
 
     def find(self, agent_id: str, idempotency_key: str) -> StoredDecision | None:
-        query = (
-            select(guard_decisions)
-            .where(
-                guard_decisions.c.agent_id == agent_id,
-                guard_decisions.c.idempotency_key == idempotency_key,
-            )
-            .order_by(guard_decisions.c.decided_at)
+        # LEARN: Uses the unique index, so it finds at most one row, quickly.
+        query = select(guard_decisions).where(
+            guard_decisions.c.agent_id == agent_id,
+            guard_decisions.c.idempotency_key == idempotency_key,
+            guard_decisions.c.is_fail_closed.is_(False),
         )
         with self._engine.connect() as connection:
-            rows = connection.execute(query).all()
-        for row in rows:
-            stored = StoredDecision(
-                request=PurchaseRequest.model_validate(row.request),
-                decision=GuardDecision(
-                    decision_id=row.decision_id,
-                    request_id=row.request_id,
-                    outcome=row.outcome,
-                    reasons=tuple(row.reasons),
-                    versions=DecisionVersions(
-                        rules_version=row.rules_version,
-                        model_version=row.model_version,
-                        prompt_version=row.prompt_version,
-                    ),
-                    decided_at=row.decided_at,
+            row = connection.execute(query).one_or_none()
+        if row is None:
+            return None
+        return StoredDecision(
+            request=PurchaseRequest.model_validate(row.request),
+            decision=GuardDecision(
+                decision_id=row.decision_id,
+                request_id=row.request_id,
+                outcome=row.outcome,
+                reasons=tuple(row.reasons),
+                versions=DecisionVersions(
+                    rules_version=row.rules_version,
+                    model_version=row.model_version,
+                    prompt_version=row.prompt_version,
                 ),
-            )
-            if not is_fail_closed(stored.decision):
-                return stored
-        return None
+                decided_at=row.decided_at,
+            ),
+        )
 
 
 class PostgresMerchantHistory:
