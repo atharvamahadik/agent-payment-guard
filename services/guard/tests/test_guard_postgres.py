@@ -3,16 +3,20 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import Engine, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from apg_guard.adapters.postgres.engine import make_engine, sqlalchemy_url
 from apg_guard.adapters.postgres.store import PostgresDecisionStore, PostgresMerchantHistory
 from apg_guard.adapters.postgres.tables import guard_decisions
+from apg_guard.config import Settings
 from apg_guard.domain.guard import Guard
 from apg_guard.domain.ports import Clock, IdGenerator
 from apg_guard.domain.rules import HardLimitRule, NewMerchantRule, Rule
 from apg_guard.domain.service import DecisionService
+from apg_guard.main import create_app
 from apg_schemas import (
     DecisionOutcome,
     DecisionVersions,
@@ -161,3 +165,20 @@ def test_slow_query_is_cut_off_by_statement_timeout(migrated_url: str) -> None:
 )
 def test_sqlalchemy_url_picks_the_psycopg_driver(given: str, expected: str) -> None:
     assert sqlalchemy_url(given) == expected
+
+
+# LEARN: The whole path, for real: HTTP request -> FastAPI -> DecisionService -> Guard
+# LEARN: -> Postgres. Only the database URL is given; main.py picks every adapter.
+def test_app_with_database_url_saves_decisions_in_postgres(
+    engine: Engine, migrated_url: str, make_request: MakeRequest
+) -> None:
+    app = create_app(Settings(environment="test", database_url=SecretStr(migrated_url)))
+    request = make_request(merchant_id="shop-new")
+
+    with TestClient(app) as client:
+        response = client.post("/v1/decisions", json=request.model_dump(mode="json"))
+
+    assert response.json()["outcome"] == "escalate"
+    with engine.connect() as connection:
+        saved = connection.execute(select(guard_decisions.c.request_id)).scalars().all()
+    assert saved == [request.request_id]
