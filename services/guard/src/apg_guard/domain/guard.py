@@ -11,6 +11,7 @@ from apg_guard.domain.rules import Rule
 from apg_schemas import DecisionOutcome, DecisionVersions, GuardDecision, PurchaseRequest
 
 APPROVE_REASON = "all rules passed"
+FAIL_CLOSED_PREFIX = "fail_closed:"
 
 # LEARN: Higher number = stronger outcome. max() with this table picks the winner.
 _SEVERITY = {
@@ -18,6 +19,16 @@ _SEVERITY = {
     DecisionOutcome.ESCALATE: 1,
     DecisionOutcome.BLOCK: 2,
 }
+
+
+# LEARN: True for a block caused by an ERROR (database down, timeout, bug), false for
+# LEARN: a block caused by a rule. Idempotency treats them differently (ADR-007).
+def is_fail_closed(decision: GuardDecision) -> bool:
+    return (
+        decision.outcome is DecisionOutcome.BLOCK
+        and len(decision.reasons) == 1
+        and decision.reasons[0].startswith(FAIL_CLOSED_PREFIX)
+    )
 
 
 class Guard:
@@ -62,7 +73,7 @@ class Guard:
     def fail_closed(self, request: PurchaseRequest, error: Exception) -> GuardDecision:
         # LEARN: Keep only the error TYPE, never its message: messages can hold
         # LEARN: private data, and decisions are stored and shown to people.
-        reason = f"fail_closed: {type(error).__name__} during evaluation"
+        reason = f"{FAIL_CLOSED_PREFIX} {type(error).__name__} during evaluation"
         return self._build(
             request, DecisionOutcome.BLOCK, (reason,), self._safe_now(), self._safe_id()
         )

@@ -7,6 +7,7 @@
 from sqlalchemy import (
     CHAR,
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -15,6 +16,8 @@ from sqlalchemy import (
     Table,
     Text,
     Uuid,
+    false,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -43,6 +46,7 @@ guard_decisions = Table(
     # LEARN: timezone=True becomes TIMESTAMPTZ: the exact moment, not a local time.
     Column("decided_at", DateTime(timezone=True), nullable=False),
     Column("request", JSONB, nullable=False),
+    Column("is_fail_closed", Boolean, nullable=False, server_default=false()),
     # LEARN: CHECK constraints make Postgres itself refuse bad rows, even if a bug in
     # LEARN: our Python code tries to insert them.
     CheckConstraint(
@@ -52,6 +56,14 @@ guard_decisions = Table(
     # LEARN: An index is like a book's index: it makes lookups by this column fast.
     Index("ix_guard_decisions_idempotency_key", "idempotency_key"),
     Index("ix_guard_decisions_request_id", "request_id"),
+    # LEARN: Idempotency, enforced by Postgres: one normal decision per (agent, key).
+    Index(
+        "uq_guard_decisions_agent_idempotency_key",
+        "agent_id",
+        "idempotency_key",
+        unique=True,
+        postgresql_where=text("NOT is_fail_closed"),
+    ),
 )
 
 merchant_purchases = Table(

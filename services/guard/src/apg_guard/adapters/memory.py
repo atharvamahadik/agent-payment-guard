@@ -2,6 +2,8 @@
 # LEARN: when the service restarts. They are used in tests, and when no database is
 # LEARN: configured. The Postgres adapters fit the same ports, so the domain won't change.
 
+from apg_guard.domain.guard import is_fail_closed
+from apg_guard.domain.ports import DuplicateDecisionError, StoredDecision
 from apg_schemas import GuardDecision, PurchaseRequest
 
 # LEARN: It starts empty, so every merchant is "new" and gets escalated. That is the
@@ -24,4 +26,16 @@ class InMemoryDecisionStore:
         self.saved: list[tuple[PurchaseRequest, GuardDecision]] = []
 
     def save(self, request: PurchaseRequest, decision: GuardDecision) -> None:
+        if not is_fail_closed(decision) and self.find(request.agent_id, request.idempotency_key):
+            raise DuplicateDecisionError
         self.saved.append((request, decision))
+
+    def find(self, agent_id: str, idempotency_key: str) -> StoredDecision | None:
+        for request, decision in self.saved:
+            if (
+                request.agent_id == agent_id
+                and request.idempotency_key == idempotency_key
+                and not is_fail_closed(decision)
+            ):
+                return StoredDecision(request=request, decision=decision)
+        return None

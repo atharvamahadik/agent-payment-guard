@@ -237,3 +237,45 @@ for any change in rule behavior). Outcomes are unchanged: these cases were and s
 - Decisions keep every rule's reason in the currency-mismatch case.
 - Fail-closed via exception remains the safety net for real errors (database down, bugs).
 - Lesson: API tests check `reasons`, not only `outcome`.
+
+---
+
+## ADR-007: Idempotent decisions per (agent_id, idempotency_key)
+
+- **Status:** Accepted
+- **Date:** 2026-12-09
+
+### Context
+Agents retry after network errors. Without deduplication a retry makes a second decision (and
+could later lead to a second payment). CLAUDE.md requires an idempotency key on every payment
+call; the guard must honor it.
+
+### Decision
+- The key is scoped per agent: `(agent_id, idempotency_key)`.
+- `DecisionService.decide()` first looks up a stored decision for the key:
+  - **Found, same request** (Pydantic equality of the whole `PurchaseRequest`): return the stored
+    decision. The API sets `Idempotent-Replayed: true`. Nothing new is saved.
+  - **Found, different request:** `IdempotencyConflictError`, so the API answers **409** with no
+    decision. Per ADR-004 the agent must not pay.
+  - **Not found:** decide and save as before. The header is `Idempotent-Replayed: false`.
+- **fail_closed blocks are not replayed.** They mean "something was broken", not "this purchase
+  is bad", so a retry with the same key gets a fresh decision. They are still saved for audit.
+  `is_fail_closed()` in `domain/guard.py` is the one place that defines them.
+- **Races** are settled by Postgres: migration 0002 adds `is_fail_closed` and a partial unique
+  index `uq_guard_decisions_agent_idempotency_key ON (agent_id, idempotency_key) WHERE NOT
+  is_fail_closed`. The losing insert raises `DuplicateDecisionError` (a domain error the adapter
+  translates from `IntegrityError`), and the loser returns the winner's decision as a replay.
+- If the lookup itself fails, the answer is a fail_closed block and nothing is saved.
+- A timed-out request (ADR-004) gets a fail_closed block, not marked as replayed.
+
+### Alternatives considered
+- **Global keys:** one buggy agent could collide with another agent's keys.
+- **Replay fail_closed blocks too (strict, like caching every response):** one short outage would
+  block that key forever.
+- **Lock with SELECT ... FOR UPDATE:** the unique index is simpler and can't be forgotten.
+
+### Consequences
+- Agents must send a new key for each new purchase, and the same key with the same body for a
+  retry.
+- Migration 0002 backfills `is_fail_closed` for old rows; tests check both the backfill and a
+  real two-thread race against Postgres.

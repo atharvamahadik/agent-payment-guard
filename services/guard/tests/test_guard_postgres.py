@@ -118,7 +118,7 @@ def test_service_with_postgres_saves_each_decision(
     guard = Guard(rules=rules, versions=VERSIONS, clock=clock, ids=ids)
     service = DecisionService(guard=guard, store=PostgresDecisionStore(engine))
 
-    decision = service.decide(make_request(merchant_id="shop-new"))
+    decision = service.decide(make_request(merchant_id="shop-new")).decision
 
     assert decision.outcome is DecisionOutcome.ESCALATE
     with engine.connect() as connection:
@@ -139,8 +139,10 @@ def test_unreachable_database_means_block(
         ids=ids,
     )
 
-    decision = DecisionService(guard=guard, store=PostgresDecisionStore(dead)).decide(
-        make_request()
+    decision = (
+        DecisionService(guard=guard, store=PostgresDecisionStore(dead))
+        .decide(make_request())
+        .decision
     )
 
     assert decision.outcome is DecisionOutcome.BLOCK
