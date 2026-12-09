@@ -6,13 +6,13 @@
 
 from fastapi import FastAPI
 
-from apg_guard.adapters.memory import InMemoryMerchantHistory
+from apg_guard.adapters.memory import InMemoryDecisionStore, InMemoryMerchantHistory
 from apg_guard.adapters.system import SystemClock, Uuid4Generator
 from apg_guard.api.decisions import router as decisions_router
 from apg_guard.api.health import router as health_router
 from apg_guard.config import Settings, get_settings
 from apg_guard.domain.guard import Guard
-from apg_guard.domain.ports import Clock, IdGenerator, MerchantHistory
+from apg_guard.domain.ports import Clock, DecisionStore, IdGenerator, MerchantHistory
 from apg_guard.domain.rules import (
     CurrencyRule,
     EscalationLimitRule,
@@ -20,6 +20,7 @@ from apg_guard.domain.rules import (
     NewMerchantRule,
     Rule,
 )
+from apg_guard.domain.service import DecisionService
 from apg_schemas import DecisionVersions, Money
 
 # LEARN: There is no ML model or LLM prompt yet, so their versions are "none".
@@ -55,16 +56,22 @@ def create_app(
     merchant_history: MerchantHistory | None = None,
     clock: Clock | None = None,
     ids: IdGenerator | None = None,
+    decision_store: DecisionStore | None = None,
 ) -> FastAPI:
     resolved = settings if settings is not None else get_settings()
     app = FastAPI(title="Agent Payment Guard: guard")
     # LEARN: app.state is a place to keep things the whole app can reach later.
     app.state.settings = resolved
-    app.state.guard = build_guard(
+    guard = build_guard(
         resolved,
         merchant_history if merchant_history is not None else InMemoryMerchantHistory(),
         clock if clock is not None else SystemClock(),
         ids if ids is not None else Uuid4Generator(),
+    )
+    app.state.guard = guard
+    app.state.decision_service = DecisionService(
+        guard=guard,
+        store=decision_store if decision_store is not None else InMemoryDecisionStore(),
     )
     # LEARN: A router is a group of URLs. Here we plug in /health and /v1/decisions.
     app.include_router(health_router)

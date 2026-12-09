@@ -1,6 +1,11 @@
-from apg_guard.adapters.memory import InMemoryMerchantHistory
+from collections.abc import Callable
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from apg_guard.adapters.memory import InMemoryDecisionStore, InMemoryMerchantHistory
 from apg_guard.adapters.system import SystemClock, Uuid4Generator
-from apg_guard.domain.ports import Clock, IdGenerator, MerchantHistory
+from apg_guard.domain.ports import Clock, DecisionStore, IdGenerator, MerchantHistory
+from apg_schemas import DecisionOutcome, DecisionVersions, GuardDecision, PurchaseRequest
 
 
 def test_system_clock_returns_timezone_aware_time() -> None:
@@ -32,5 +37,25 @@ def test_adapters_fit_their_ports() -> None:
     clock: Clock = SystemClock()
     ids: IdGenerator = Uuid4Generator()
     history: MerchantHistory = InMemoryMerchantHistory()
+    store: DecisionStore = InMemoryDecisionStore()
 
-    assert clock and ids and history
+    assert clock and ids and history and store
+
+
+def test_in_memory_decision_store_keeps_saved_decisions(
+    make_request: Callable[..., PurchaseRequest],
+) -> None:
+    store = InMemoryDecisionStore()
+    request = make_request()
+    decision = GuardDecision(
+        decision_id=uuid4(),
+        request_id=request.request_id,
+        outcome=DecisionOutcome.APPROVE,
+        reasons=("all rules passed",),
+        versions=DecisionVersions(rules_version="r", model_version="m", prompt_version="p"),
+        decided_at=datetime.now(UTC),
+    )
+
+    store.save(request, decision)
+
+    assert store.saved == [(request, decision)]

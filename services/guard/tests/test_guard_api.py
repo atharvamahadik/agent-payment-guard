@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from apg_guard.config import Settings
 from apg_guard.domain.ports import MerchantHistory
 from apg_guard.main import create_app
-from apg_schemas import PurchaseRequest
+from apg_schemas import GuardDecision, PurchaseRequest
 
 MakeRequest = Callable[..., PurchaseRequest]
 
@@ -108,3 +108,23 @@ def test_default_wiring_escalates_because_history_is_empty(make_request: MakeReq
     response = client.post(URL, json=body(make_request()))
 
     assert response.json()["outcome"] == "escalate"
+
+
+class BrokenStore:
+    def save(self, request: PurchaseRequest, decision: GuardDecision) -> None:
+        raise ConnectionError("database is down")
+
+
+def test_blocks_when_decisions_cannot_be_saved(
+    make_request: MakeRequest, merchant_history: MerchantHistory
+) -> None:
+    app = create_app(
+        Settings(environment="test"),
+        merchant_history=merchant_history,
+        decision_store=BrokenStore(),
+    )
+
+    response = TestClient(app).post(URL, json=body(make_request(total_minor=2_000)))
+
+    assert response.json()["outcome"] == "block"
+    assert response.json()["reasons"] == ["fail_closed: ConnectionError during evaluation"]
