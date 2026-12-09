@@ -213,3 +213,27 @@ user bought here before?") was also in memory and always empty.
   the client never saw. Idempotency (next step) will make retries return the stored decision.
 - Until the merchants service records real payments, `merchant_purchases` stays empty and every
   merchant is escalated.
+
+---
+
+## ADR-006: rules-v2: limit rules block on a currency mismatch instead of raising
+
+- **Status:** Accepted
+- **Date:** 2026-12-09
+
+### Context
+A real request in Docker (20 EUR with a USD-only policy) was blocked, which is correct, but
+the only reason stored was `fail_closed: CurrencyMismatchError during evaluation`. The currency
+rule had already given the right reason, but the limit rules raised when comparing EUR with USD,
+and the raise made the whole evaluation fail closed, which hid the real reasons.
+
+### Decision
+`HardLimitRule` and `EscalationLimitRule` now return a **block** hit,
+`cannot compare <X> total with <Y> limit`, when the currencies differ. They don't raise any more.
+The default `rules_version` changes from `rules-v1` to `rules-v2` (ADR-003 requires a new label
+for any change in rule behavior). Outcomes are unchanged: these cases were and still are `block`.
+
+### Consequences
+- Decisions keep every rule's reason in the currency-mismatch case.
+- Fail-closed via exception remains the safety net for real errors (database down, bugs).
+- Lesson: API tests check `reasons`, not only `outcome`.

@@ -38,7 +38,7 @@ def test_approves_small_purchase_at_known_merchant(
     assert decision["outcome"] == "approve"
     assert decision["request_id"] == str(request.request_id)
     assert decision["versions"] == {
-        "rules_version": "rules-v1",
+        "rules_version": "rules-v2",
         "model_version": "none",
         "prompt_version": "none",
     }
@@ -128,3 +128,18 @@ def test_blocks_when_decisions_cannot_be_saved(
 
     assert response.json()["outcome"] == "block"
     assert response.json()["reasons"] == ["fail_closed: ConnectionError during evaluation"]
+
+
+# LEARN: Found by a real request in Docker: the outcome was right (block), but the
+# LEARN: reason was a fail_closed error instead of the currency rule's reason.
+def test_wrong_currency_is_blocked_with_clear_reasons(
+    client: TestClient, make_request: MakeRequest
+) -> None:
+    response = client.post(URL, json=body(make_request(currency="EUR")))
+
+    assert response.json()["outcome"] == "block"
+    assert response.json()["reasons"] == [
+        "currency: currency EUR is not allowed",
+        "hard_limit: cannot compare EUR total with USD limit",
+        "escalation_limit: cannot compare EUR total with USD limit",
+    ]
