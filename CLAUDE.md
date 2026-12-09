@@ -40,7 +40,8 @@ Host ports: merchants 8001, agent 8002, guard 8003, Postgres 5432.
 
 - **Ports and adapters.** `domain/` is pure Python: it never imports FastAPI, Stripe, LLM SDKs,
   database drivers, or HTTP clients. `domain/` defines ports (Protocols); `adapters/` implements
-  them; `api/` translates HTTP to domain calls; `main.py` wires it together.
+  them; `api/` translates HTTP to domain calls; `main.py` wires it together. Enforced by
+  `services/guard/tests/test_guard_domain_purity.py` for every service.
 - **Shared models live only in `packages/schemas`.** Never duplicate a cross-service model.
 - **Tests come before or with every change.** No behavior change without a test.
 - **Run `make lint typecheck test` before saying a task is done**, and report the result.
