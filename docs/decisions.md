@@ -89,3 +89,43 @@ sum of its line items and that all items use the total's currency.
 - Values map 1:1 to Stripe's `amount` field and to a Postgres `BIGINT` column.
 - Display code must divide by the currency's minor-unit exponent (2 for USD, 0 for JPY).
 - Currency conversion is out of scope; mixed-currency purchases are rejected.
+
+---
+
+## ADR-003: Guard rule engine: independent rules, strongest outcome wins, fail closed
+
+- **Status:** Accepted
+- **Date:** 2026-12-08
+
+### Context
+The guard must turn a `PurchaseRequest` into exactly one `GuardDecision`. Rules will grow
+(limits, merchant history, ML risk score, LLM review), and some need outside data that can be
+slow or down. A wrong approve costs real money; a wrong block only costs a human tap.
+
+### Decision
+- Each rule is a small object with `evaluate(request) -> RuleHit | None`, in
+  `apg_guard/domain/rules.py`. Rules don't know about each other.
+- `Guard.decide()` runs **all** rules, in order. The outcome is the strongest hit:
+  `block > escalate > approve`. With no hits, the outcome is `approve`. Every hit's reason is
+  kept, prefixed with the rule name, for audit.
+- **Fail closed:** any exception during evaluation returns `block` with the reason
+  `fail_closed: <ErrorType> during evaluation`. Only the error type is stored, never its message,
+  which may contain private data. If the clock or ID generator is the thing that failed, the guard
+  falls back to the standard library so that `decide()` itself never raises.
+- A `Guard` with zero rules can't be created, because it would approve everything.
+- Outside data comes through ports (`MerchantHistory`, `Clock`, `IdGenerator` Protocols in
+  `domain/ports.py`). A test enforces that `domain/` never imports web, payment, LLM or
+  database libraries.
+- The first rule set is `rules-v1`: allowed currency (block), hard limit (block), escalation
+  limit (escalate), first purchase from a merchant (escalate). Limits are "strictly greater than".
+
+### Alternatives considered
+- **First matching rule wins:** simpler, but hides other reasons and depends on rule order.
+- **Weighted score:** useful later for the ML model, but harder to explain and audit for v1.
+- **A rules library or DSL:** too much for 4 rules.
+
+### Consequences
+- Adding a rule means adding one class and its tests; `Guard` doesn't change.
+- Timeouts are not handled in the domain (it is synchronous). The HTTP layer that calls
+  `Guard.decide()` must apply a timeout and return `block` when it expires.
+- Changing any rule's behavior requires a new `rules_version` label.
