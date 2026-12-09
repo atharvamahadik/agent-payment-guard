@@ -70,11 +70,28 @@ services:
     ports:
       - "127.0.0.1:${AGENT_PORT:-8002}:8000"
 
+  # LEARN: A one-shot job: it runs the database migrations, then exits. It uses the
+  # LEARN: same image as the guard (same code, same migrations), with another command.
+  guard-migrate:
+    build:
+      context: ..
+      dockerfile: services/guard/Dockerfile
+    image: agent-payment-guard-guard
+    command: ["python", "-m", "apg_guard.migrate"]
+    # LEARN: "no" = don't restart it after it finishes. Exiting is its job.
+    restart: "no"
+    environment:
+      GUARD_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   guard:
     <<: *python-service
     build:
       context: ..
       dockerfile: services/guard/Dockerfile
+    image: agent-payment-guard-guard
     environment:
       GUARD_ENVIRONMENT: ${APG_ENVIRONMENT:-local}
       GUARD_LOG_LEVEL: ${APG_LOG_LEVEL:-INFO}
@@ -85,10 +102,13 @@ services:
       GUARD_DECISION_TIMEOUT_SECONDS: ${GUARD_DECISION_TIMEOUT_SECONDS:-2}
     ports:
       - "127.0.0.1:${GUARD_PORT:-8003}:8000"
-    # LEARN: Don't start the guard until Postgres says it is healthy.
+    # LEARN: Start the guard only after Postgres is healthy AND the migrations
+    # LEARN: finished without error. So the tables always exist when it starts.
     depends_on:
       postgres:
         condition: service_healthy
+      guard-migrate:
+        condition: service_completed_successfully
 
 volumes:
   pgdata:
