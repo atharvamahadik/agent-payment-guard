@@ -3,10 +3,12 @@
 # LEARN: reads them from environment variables and checks they are valid.
 
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from apg_schemas import CurrencyCode
 
 
 class Settings(BaseSettings):
@@ -19,11 +21,27 @@ class Settings(BaseSettings):
     # LEARN: sets GUARD_ENVIRONMENT=banana, the app refuses to start. Good!
     environment: Literal["local", "test", "ci", "production"] = "local"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-    # LEARN: gt=0 means "must be greater than 0". A timeout of 0 makes no sense.
-    request_timeout_seconds: float = Field(default=5.0, gt=0)
     # LEARN: SecretStr hides the value when printed or logged (shows '**********'),
     # LEARN: so the database password never leaks into logs.
     database_url: SecretStr | None = None
+
+    # LEARN: The guard's limits, in minor units (cents) of `currency`.
+    # LEARN: Defaults: escalate above $100.00, block above $500.00.
+    currency: CurrencyCode = "USD"
+    hard_limit_minor: int = Field(default=50_000, gt=0)
+    escalation_limit_minor: int = Field(default=10_000, gt=0)
+    # LEARN: Change this label whenever rule behavior changes (see ADR-003), so old
+    # LEARN: decisions can always be matched to the rules that made them.
+    rules_version: str = Field(default="rules-v1", min_length=1)
+    # LEARN: If deciding takes longer than this, the answer is BLOCK (fail closed).
+    # LEARN: le=30: a very long timeout would leave the shopping agent hanging.
+    decision_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
+
+    @model_validator(mode="after")
+    def _escalation_not_above_hard_limit(self) -> Self:
+        if self.escalation_limit_minor > self.hard_limit_minor:
+            raise ValueError("escalation_limit_minor must not be above hard_limit_minor")
+        return self
 
 
 # LEARN: lru_cache makes this function remember its answer, so the environment is
